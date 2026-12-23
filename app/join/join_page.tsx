@@ -56,7 +56,7 @@ export default function JoinPage() {
   return (
     <main className="min-h-screen flex flex-col items-center justify-center p-6">
       <div className="w-full max-w-sm">
-        <Logo className="justify-center mb-8" />
+        <Logo variant="staand" className="justify-center mb-8" />
 
         {step === 'code' && (
           <form onSubmit={handleCodeSubmit} className="flex flex-col gap-4">

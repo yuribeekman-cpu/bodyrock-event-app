@@ -45,7 +45,7 @@ const SANS = (s: number) => `500 ${s}px 'Barlow', system-ui, -apple-system, Aria
 // Semibold voor label + voetregel-hoofd (mockup Barlow 600).
 const SANS_SEMI = (s: number) => `600 ${s}px 'Barlow', system-ui, -apple-system, Arial, sans-serif`
 
-const LOGO_SRC = '/logowit.png' // C1: wit transparant woordmerk. NIET logowit1.png (kapot).
+const LOGO_SRC = '/brand/logo-liggend-wit-voor-rood.svg' // merkset v2, geheel wit: leesbaar op elke foto
 const LOGO_TIMEOUT_MS = 2000
 
 // ── Layout-tokens (§4, gecorrigeerd door FIX-Overlay-Tokens-v1; px op 1080-basis) ──
@@ -69,6 +69,10 @@ const META_MARGIN_TOP = 18        // held → meta, 5px × 3,6
 const FOOTER_SUB_GAP = 7          // voetregel hoofd → sub, 2px × 3,6
 const TOPROW_TOP = 281            // logo/chip-rij bovenkant, 78px × 3,6
 const LOGO_H = 72                 // logo-hoogte, 20px × 3,6
+// Het SVG-bestand (614 × 165) heeft 40px witruimte rondom; 113px hoog geeft een zichtbaar
+// logo van 58px, even hoog als het vorige.
+const LOGO_DRAW_H = 113
+const LOGO_PAD = 40 / 165          // witruimte als deel van de hoogte
 const TOPROW_MARGIN_X = 43        // logo/chip zijmarge, 12px × 3,6 (= kaart-zijmarge)
 
 // Font-groottes (mockup × 3,6). Held/label Barlow Condensed 700 resp. Barlow 600.
@@ -345,8 +349,8 @@ function drawTopRow(ctx: CanvasRenderingContext2D, logo: HTMLImageElement | null
   ctx.shadowBlur = 8
   ctx.shadowOffsetY = 3
   if (logo) {
-    const logoW = logo.width * (logoH / logo.height)
-    ctx.drawImage(logo, TOPROW_MARGIN_X, top, logoW, logoH)
+    const drawW = logo.width * (LOGO_DRAW_H / logo.height)
+    ctx.drawImage(logo, TOPROW_MARGIN_X - LOGO_DRAW_H * LOGO_PAD, top + (logoH - LOGO_DRAW_H) / 2, drawW, LOGO_DRAW_H)
   } else {
     // Terugval-wordmark als het bestand ontbreekt/traag is — nooit een blocker.
     ctx.fillStyle = '#FFFFFF'

@@ -163,6 +163,7 @@ async function main() {
 
   const admin = await newPhone('Pixel 7')
   await admin.goto('/admin')
+  await shot(admin, 'admin-inlog')
   await admin.locator('input[type=password]').fill('test-wachtwoord')
   await admin.keyboard.press('Enter')
   await admin.waitForURL('**/admin/dashboard')
@@ -423,6 +424,25 @@ async function main() {
     await board.goto('/board')
     await until(async () => await board.getByText('Fun foto 💪🏼').count() === 1, 'fun foto op bord')
     await shot(board, 'scorebord')
+  })
+
+  await test('logo: merkset v2 in de kop, op het startscherm en als favicon; oude bestanden zijn weg', async () => {
+    const page = await newPhone('iPhone 13')
+    const logo = async (url, file) => {
+      await page.goto(url)
+      const img = page.getByAltText('Body Rock').first()
+      await img.waitFor()
+      assert.ok((await img.getAttribute('src')).includes(file), `${url}: ${file}`)
+      await until(() => img.evaluate(el => el.complete && el.naturalWidth > 0), 'logo geladen')
+    }
+    await logo('/', 'logo-staand-donker.svg')
+    await shot(page, 'start')
+    for (const rel of ['icon', 'apple-touch-icon']) assert.ok(await page.locator(`link[rel="${rel}"]`).count() > 0, rel)
+    await logo('/admin', 'logo-staand-donker.svg')
+    await logo('/board', 'logo-liggend-donker.svg')
+    const status = async p => (await fetch(APP_URL + p)).status
+    for (const p of ['/favicon.ico', '/brand/logo-liggend-wit-voor-rood.svg']) assert.equal(await status(p), 200, p)
+    for (const p of ['/logo.png', '/logowit.png']) assert.equal(await status(p), 404, p)
   })
 
   await test('zomer: reps-challenge werkt nog, ook met extra foto en aangepast aantal', async () => {

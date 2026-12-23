@@ -83,7 +83,7 @@ export default function BoardPage() {
   if (!activeEvent) return (
     <main className="min-h-screen flex items-center justify-center">
       <div className="text-center">
-        <Logo className="justify-center mb-6" />
+        <Logo variant="staand" className="justify-center mb-6" />
         <p style={{color: 'var(--br-muted)'}}>Geen actief event gevonden</p>
       </div>
     </main>

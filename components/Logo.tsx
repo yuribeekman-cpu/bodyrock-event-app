@@ -1,14 +1,17 @@
 import Image from 'next/image'
 
-export default function Logo({ className = '' }: { className?: string }) {
+// Merkset v2. De bestanden hebben witruimte rondom; de negatieve marges lijnen
+// het zichtbare logo uit met de rest van de pagina.
+export default function Logo({ variant = 'liggend', className = '' }: { variant?: 'liggend' | 'staand'; className?: string }) {
+  const staand = variant === 'staand'
   return (
     <div className={`flex items-center ${className}`}>
       <Image
-        src="/logo.png"
+        src={staand ? '/brand/logo-staand-donker.svg' : '/brand/logo-liggend-donker.svg'}
         alt="Body Rock"
-        width={120}
-        height={36}
-        className="h-7 w-auto"
+        width={staand ? 475 : 614}
+        height={staand ? 300 : 165}
+        className={staand ? 'h-40 w-auto -my-4' : 'h-14 w-auto -my-3 -ml-3.5'}
         priority
       />
     </div>
