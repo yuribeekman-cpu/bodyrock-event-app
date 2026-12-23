@@ -113,7 +113,7 @@ export default function EventJoinPage() {
 
   if (notFound) return (
     <main className="min-h-screen flex flex-col items-center justify-center p-6 text-center">
-      <Logo className="justify-center mb-8" />
+      <Logo variant="staand" className="justify-center mb-8" />
       <div className="text-4xl mb-4">🤔</div>
       <h1 className="text-xl font-bold mb-2">Event niet gevonden</h1>
       <p className="text-sm" style={{color: 'var(--br-muted)'}}>Deze QR-code is niet geldig of het event is niet actief.<br />Vraag een trainer om hulp.</p>
@@ -123,7 +123,7 @@ export default function EventJoinPage() {
   return (
     <main className="min-h-screen flex flex-col items-center justify-center p-6">
       <div className="w-full max-w-sm">
-        <Logo className="justify-center mb-8" />
+        <Logo variant="staand" className="justify-center mb-8" />
         <div className="text-center mb-6">
           <h1 className="text-2xl font-bold">{event?.name}</h1>
           <p className="font-semibold mt-1" style={{color: 'var(--br-red)'}}>{event?.edition}</p>

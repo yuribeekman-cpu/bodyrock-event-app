@@ -31,7 +31,7 @@ export default function AdminLoginPage() {
   return (
     <main className="min-h-screen flex items-center justify-center p-6">
       <div className="w-full max-w-xs">
-        <Logo className="justify-center mb-8" />
+        <Logo variant="staand" className="justify-center mb-8" />
         <form onSubmit={handleSubmit} className="flex flex-col gap-4">
           <input className="input" type="password" placeholder="Wachtwoord" value={password} onChange={e => setPassword(e.target.value)} required />
           {error && <p className="text-sm text-center" style={{color: 'var(--br-red)'}}>{error}</p>}
