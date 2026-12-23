@@ -7,9 +7,23 @@ export async function POST(req: NextRequest) {
 
   const { data, error } = await db
     .from('fun_photos')
-    .insert({ team_id: body.team_id, photo_url: body.photo_url })
+    .insert({
+      // De client mag zelf een id meegeven: opnieuw versturen geeft dan geen dubbele foto.
+      ...(body.id ? { id: body.id } : {}),
+      team_id: body.team_id,
+      photo_url: body.photo_url,
+      // Alleen meesturen als het een extra foto bij een challenge is.
+      ...(body.challenge_id ? { challenge_id: body.challenge_id } : {}),
+    })
     .select()
     .single()
+
+  // 23505 = deze foto stond er al (vorige poging kwam aan, het antwoord niet).
+  if (error?.code === '23505' && body.id) {
+    const { data: existing } = await db
+      .from('fun_photos').select('*').eq('id', body.id).eq('team_id', body.team_id).single()
+    if (existing) return NextResponse.json(existing)
+  }
 
   if (error) return NextResponse.json({ error: error.message }, { status: 500 })
   return NextResponse.json(data)

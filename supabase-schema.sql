@@ -24,7 +24,7 @@ create table challenges (
   number integer not null,
   title text not null,
   description text,
-  score_type text not null check (score_type in ('time', 'reps')),
+  score_type text not null check (score_type in ('time', 'reps', 'done')),
   sort_order integer default 0,
   created_at timestamptz default now(),
   unique(event_id, number)
