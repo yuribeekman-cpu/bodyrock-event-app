@@ -41,7 +41,8 @@ export default function TeamPage() {
   const [scores, setScores] = useState<Record<string, Score>>({})
   const [activeChallenge, setActiveChallenge] = useState<Challenge | null>(null)
   const [submitting, setSubmitting] = useState(false)
-  const [submitError, setSubmitError] = useState('')
+  // Melding per challenge-id: het team kan het station sluiten terwijl het opslaan nog loopt.
+  const [submitErrors, setSubmitErrors] = useState<Record<string, string>>({})
   const [now, setNow] = useState(Date.now())
 
   // Sub-opdrachten state (alleen relevant voor challenge 10)
@@ -142,7 +143,8 @@ export default function TeamPage() {
 
     const existing = scores[challenge.id]
     setActiveChallenge(challenge)
-    setSubmitError('')
+    // Alleen een melding over nog wachtende foto's blijft staan.
+    if (!pending[challenge.id]?.length) setSubmitError(challenge.id, '')
     setReps(existing?.reps?.toString() || '')
 
     // NB: de timer start hier bewust NIET meer. Het team mag de opdracht eerst
@@ -183,6 +185,10 @@ export default function TeamPage() {
     }
   }
 
+  function setSubmitError(challengeId: string, message: string) {
+    setSubmitErrors(prev => ({ ...prev, [challengeId]: message }))
+  }
+
   function updatePending(challengeId: string, fn: (photos: PendingPhoto[]) => PendingPhoto[]) {
     setPending(prev => ({ ...prev, [challengeId]: fn(prev[challengeId] || []) }))
   }
@@ -190,6 +196,7 @@ export default function TeamPage() {
   function removePending(challengeId: string, photo: PendingPhoto) {
     if (photo.preview) URL.revokeObjectURL(photo.preview)
     updatePending(challengeId, photos => photos.filter(p => p.id !== photo.id))
+    setSubmitError(challengeId, '')
   }
 
   function handlePhotoChange(e: React.ChangeEvent<HTMLInputElement>) {
@@ -197,7 +204,7 @@ export default function TeamPage() {
     e.target.value = '' // zodat dezelfde foto na weghalen opnieuw gekozen kan worden
     if (!files.length || !activeChallenge) return
     const challenge = activeChallenge
-    setSubmitError('')
+    setSubmitError(challenge.id, '')
 
     const added: PendingPhoto[] = files.map(file => ({ id: newId(), file, blob: null, preview: null }))
     updatePending(challenge.id, photos => [...photos, ...added])
@@ -222,7 +229,7 @@ export default function TeamPage() {
 
     if ((blob ?? photo.file).size > MAX_PHOTO_MB * 1024 * 1024) {
       updatePending(challenge.id, photos => photos.filter(p => p.id !== photo.id))
-      setSubmitError(`Een foto is groter dan ${MAX_PHOTO_MB}MB en is niet toegevoegd. Probeer een kleinere foto.`)
+      setSubmitError(challenge.id, `Een foto is groter dan ${MAX_PHOTO_MB}MB en is niet toegevoegd. Probeer een kleinere foto.`)
       return
     }
     const preview = URL.createObjectURL(blob ?? photo.file)
@@ -259,10 +266,10 @@ export default function TeamPage() {
     let extras = pending[challenge.id] || []
 
     if (!alreadyDone && !extras.length) {
-      setSubmitError('📸 Helaas, zonder foto is de challenge niet compleet 😆')
+      setSubmitError(challenge.id, '📸 Helaas, zonder foto is de challenge niet compleet 😆')
       return
     }
-    setSubmitError('')
+    setSubmitError(challenge.id, '')
     setSubmitting(true)
 
     try {
@@ -295,7 +302,7 @@ export default function TeamPage() {
         if (!alreadyDone) removePending(challenge.id, pending[challenge.id][0])
       }
     } catch {
-      setSubmitError('Opslaan is niet gelukt — check je internetverbinding en probeer opnieuw.')
+      setSubmitError(challenge.id, 'Opslaan is niet gelukt — check je internetverbinding en probeer opnieuw.')
       setSubmitting(false)
       return
     }
@@ -321,7 +328,7 @@ export default function TeamPage() {
     }
 
     if (failed) {
-      setSubmitError("Niet alle foto's zijn opgeslagen. Probeer het opnieuw.")
+      setSubmitError(challenge.id, "Niet alle foto's zijn opgeslagen. Probeer het opnieuw.")
     } else {
       setActiveChallenge(current => current?.id === challenge.id ? null : current)
     }
@@ -454,6 +461,7 @@ export default function TeamPage() {
   const looseFunPhotos = funPhotos.filter(p => !p.challenge_id)
   const activeScore = activeChallenge ? scores[activeChallenge.id] : undefined
   const activeDone = !!activeScore?.photo_url
+  const submitError = activeChallenge ? submitErrors[activeChallenge.id] : ''
   const activePending = activeChallenge ? pending[activeChallenge.id] || [] : []
   const processingPhotos = activePending.some(p => !p.preview)
   const savedPhotoUrls = activeChallenge && activeScore?.photo_url
@@ -529,6 +537,7 @@ export default function TeamPage() {
               <div className="flex-1 min-w-0">
                 <div className="font-semibold text-sm truncate">{ch.title}</div>
                 {done && <div className="text-xs mt-0.5" style={{color: 'var(--br-red)'}}>{formatScore(score, ch.score_type)} 📷</div>}
+                {submitErrors[ch.id] && !!pending[ch.id]?.length && <div className="text-xs mt-0.5" style={{color: 'var(--br-red)'}}>⚠️ {submitErrors[ch.id]}</div>}
                 {running && <div className="text-xs mt-0.5 font-mono" style={{color: 'var(--br-red)'}}>⏱ {formatTimer(elapsed)}</div>}
                 {!unlocked && <div className="text-xs mt-0.5" style={{color: 'var(--br-muted)'}}>Rond eerst de vorige challenge af</div>}
               </div>

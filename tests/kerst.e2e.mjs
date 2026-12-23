@@ -360,16 +360,17 @@ async function main() {
     failUploads = () => ++n === 2 // tweede upload = eerste extra foto
     failFunPhotos = 'after' // en van de volgende gaat alleen het antwoord verloren
     await finish(t3).click()
-    await t3.getByText("Niet alle foto's zijn opgeslagen. Probeer het opnieuw.").waitFor()
+    await t3.locator('form').getByText("Niet alle foto's zijn opgeslagen. Probeer het opnieuw.").waitFor()
     assert.ok(row('Team 3', 'Sleetje duwen').photo_url)
     assert.equal(await t3.getByTestId('pending-photo').count(), 2)
-    await t3.getByText("Niet alle foto's").scrollIntoViewIfNeeded()
+    await t3.locator('form').getByText("Niet alle foto's").scrollIntoViewIfNeeded()
     await shot(t3, 'extra-foto-mislukt')
     // Sluiten en opnieuw openen: de mislukte foto's staan er nog.
     await t3.getByRole('button', { name: '×', exact: true }).first().click()
     await t3.getByText('1/6 challenges').waitFor()
     await stations(t3).first().click()
     assert.equal(await t3.getByTestId('pending-photo').count(), 2)
+    assert.equal(await t3.locator('form').getByText("Niet alle foto's").count(), 1)
     n = 10
     const uploads = files.size
     await t3.getByRole('button', { name: 'Opslaan 💪🏼' }).click()
@@ -385,11 +386,33 @@ async function main() {
     await input(t4).setInputFiles([p1])
     failUploads = () => true
     await finish(t4).click()
-    await t4.getByText(/Opslaan is niet gelukt/).waitFor()
+    await t4.locator('form').getByText(/Opslaan is niet gelukt/).waitFor()
     assert.equal(row('Team 4', 'Kerstdonuts sjouwen'), null)
     failUploads = () => false
     await finish(t4).click()
     await t4.getByText('1/6 challenges').waitFor()
+  })
+
+  await test('12c · station sluiten tijdens het opslaan: melding blijft bij het juiste station', async () => {
+    await stations(t2).nth(1).click()
+    await input(t2).setInputFiles([p1, p2])
+    let n = 0
+    failUploads = () => ++n === 2
+    await t2.route('**/api/upload', async route => { await new Promise(r => setTimeout(r, 700)); await route.continue() })
+    await finish(t2).click()
+    await t2.getByRole('button', { name: '×', exact: true }).first().click()
+    await t2.getByText('2/6 challenges').waitFor()
+    await stations(t2).nth(2).click()
+    await stations(t2).nth(1).getByText("Niet alle foto's zijn opgeslagen").waitFor()
+    assert.equal(await t2.locator('form').getByText("Niet alle foto's").count(), 0)
+    await t2.getByRole('button', { name: '×', exact: true }).first().click()
+    await t2.unroute('**/api/upload')
+    failUploads = () => false
+    await stations(t2).nth(1).click()
+    await t2.locator('form').getByText("Niet alle foto's").waitFor()
+    await t2.getByRole('button', { name: 'Opslaan 💪🏼' }).click()
+    await until(() => extraCount('Team 2') === 1, 'extra foto')
+    await until(async () => await t2.getByText("Niet alle foto's").count() === 0, 'melding weg')
   })
 
   await test('gewone fun foto komt in het teamblok en als "Fun foto" op het scorebord', async () => {
