@@ -57,11 +57,17 @@ export default function BoardPage() {
     // Fun foto's erbij laden
     const { data: funData } = await supabase
       .from('fun_photos')
-      .select('id, photo_url, submitted_at, teams(name)')
+      .select('id, photo_url, submitted_at, challenge_id, teams(name), challenges(title)')
       .eq('teams.event_id', eventData.id)
 
     funData?.forEach((f: any) => {
-      if (f.teams) allPhotos.push({ id: f.id, photo_url: f.photo_url, team_name: f.teams.name, label: 'Fun foto 💪🏼', submitted_at: f.submitted_at, isFun: true })
+      if (!f.teams) return
+      // Extra foto bij een challenge → naam van het station; anders een gewone fun foto.
+      const extra = !!f.challenge_id
+      allPhotos.push({
+        id: f.id, photo_url: f.photo_url, team_name: f.teams.name, submitted_at: f.submitted_at,
+        label: extra ? f.challenges?.title || '' : 'Fun foto 💪🏼', isFun: !extra,
+      })
     })
 
     allPhotos.sort((a, b) => new Date(b.submitted_at).getTime() - new Date(a.submitted_at).getTime())

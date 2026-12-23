@@ -2,7 +2,7 @@
 import { useState, useEffect, useRef } from 'react'
 import { useParams, useRouter } from 'next/navigation'
 import { supabase, Challenge, Score, ChallengeStep, StepCompletion, FunPhoto } from '@/lib/supabase'
-import { formatScore, getRotatedOrder, formatTimer } from '@/lib/utils'
+import { formatScore, getRotatedOrder, formatTimer, newId } from '@/lib/utils'
 import { generateOverlay, OverlayOpts } from '@/lib/photoOverlay'
 import Link from 'next/link'
 import Logo from '@/components/Logo'
@@ -22,6 +22,15 @@ const FOTO_SAFARI_STEPS: Record<number, { held: string; chip: string }> = {
   3: { held: 'Fun @balijhoeve', chip: 'Foto 3/3' },
 }
 
+// Gekozen, nog niet (volledig) opgeslagen foto bij een challenge.
+type PendingPhoto = {
+  id: string            // wordt ook het id in fun_photos: opnieuw versturen geeft geen dubbele foto
+  file: File
+  blob: Blob | null     // foto mét overlay; null = overlay niet gelukt, dan gaat het origineel omhoog
+  preview: string | null // null = overlay wordt nog gemaakt
+  uploadedUrl?: string  // al geüpload, maar het opslaan daarna mislukte
+}
+
 export default function TeamPage() {
   const params = useParams()
   const router = useRouter()
@@ -32,7 +41,8 @@ export default function TeamPage() {
   const [scores, setScores] = useState<Record<string, Score>>({})
   const [activeChallenge, setActiveChallenge] = useState<Challenge | null>(null)
   const [submitting, setSubmitting] = useState(false)
-  const [submitError, setSubmitError] = useState('')
+  // Melding per challenge-id: het team kan het station sluiten terwijl het opslaan nog loopt.
+  const [submitErrors, setSubmitErrors] = useState<Record<string, string>>({})
   const [now, setNow] = useState(Date.now())
 
   // Sub-opdrachten state (alleen relevant voor challenge 10)
@@ -46,10 +56,10 @@ export default function TeamPage() {
 
   // Score form state
   const [reps, setReps] = useState('')
-  const [photo, setPhoto] = useState<File | null>(null)
-  const [photoPreview, setPhotoPreview] = useState<string | null>(null)
-  // De foto mét overlay-randje (bingo-footer). Null = geen overlay, dan gaat het origineel omhoog.
-  const [overlayBlob, setOverlayBlob] = useState<Blob | null>(null)
+  // Gekozen foto's per challenge-id. Per challenge bewaard, zodat een mislukte foto er nog
+  // staat als het team het station sluit en later opnieuw opent.
+  const [pending, setPending] = useState<Record<string, PendingPhoto[]>>({})
+  const overlayQueue = useRef<Promise<void>>(Promise.resolve())
   const fileRef = useRef<HTMLInputElement>(null)
   const stepFileRef = useRef<HTMLInputElement>(null)
 
@@ -133,11 +143,9 @@ export default function TeamPage() {
 
     const existing = scores[challenge.id]
     setActiveChallenge(challenge)
-    setSubmitError('')
+    // Alleen een melding over nog wachtende foto's blijft staan.
+    if (!pending[challenge.id]?.length) setSubmitError(challenge.id, '')
     setReps(existing?.reps?.toString() || '')
-    setPhotoPreview(existing?.photo_url || null)
-    setPhoto(null)
-    setOverlayBlob(null)
 
     // NB: de timer start hier bewust NIET meer. Het team mag de opdracht eerst
     // rustig lezen; de klok begint pas op de expliciete Start-knop (startTimer).
@@ -177,28 +185,70 @@ export default function TeamPage() {
     }
   }
 
-  async function handlePhotoChange(e: React.ChangeEvent<HTMLInputElement>) {
-    const file = e.target.files?.[0]
-    if (!file) return
-    setPhoto(file)
-    setOverlayBlob(null)
-    // Toon het origineel meteen, zodat de preview nooit "hangt" op de overlay.
-    setPhotoPreview(URL.createObjectURL(file))
+  function setSubmitError(challengeId: string, message: string) {
+    setSubmitErrors(prev => ({ ...prev, [challengeId]: message }))
+  }
 
-    // Overlay-randje erop proberen. Lukt het niet, dan blijft het origineel staan.
-    // NB: de hoofdfoto (ook challenge 10's zweeffoto) houdt bewust de teamnaam als held —
-    // alleen de sub-opdrachten krijgen de Foto-Safari-inhoud (Yuri, 18 juli).
-    const blob = await generateOverlay(file, {
+  function updatePending(challengeId: string, fn: (photos: PendingPhoto[]) => PendingPhoto[]) {
+    setPending(prev => ({ ...prev, [challengeId]: fn(prev[challengeId] || []) }))
+  }
+
+  function removePending(challengeId: string, photo: PendingPhoto) {
+    if (photo.preview) URL.revokeObjectURL(photo.preview)
+    updatePending(challengeId, photos => photos.filter(p => p.id !== photo.id))
+    setSubmitError(challengeId, '')
+  }
+
+  function handlePhotoChange(e: React.ChangeEvent<HTMLInputElement>) {
+    const files = Array.from(e.target.files || [])
+    e.target.value = '' // zodat dezelfde foto na weghalen opnieuw gekozen kan worden
+    if (!files.length || !activeChallenge) return
+    const challenge = activeChallenge
+    setSubmitError(challenge.id, '')
+
+    const added: PendingPhoto[] = files.map(file => ({ id: newId(), file, blob: null, preview: null }))
+    updatePending(challenge.id, photos => [...photos, ...added])
+
+    // Eén voor één verwerken: meerdere grote foto's tegelijk laten oudere telefoons vastlopen.
+    for (const photo of added) {
+      overlayQueue.current = overlayQueue.current.then(() => addOverlay(photo, challenge))
+    }
+  }
+
+  // Zet de overlay van het station op de foto. Lukt het niet, dan blijft het origineel staan.
+  // NB: de hoofdfoto (ook challenge 10's zweeffoto) houdt bewust de teamnaam als held —
+  // alleen de sub-opdrachten krijgen de Foto-Safari-inhoud (Yuri, 18 juli).
+  async function addOverlay(photo: PendingPhoto, challenge: Challenge) {
+    const blob = await generateOverlay(photo.file, {
       teamName: team?.name || '',
       captainName: team?.captain_name || '',
-      challengeName: activeChallenge?.title || '',
+      challengeName: challenge.title,
       // Chip "2 / 10" — canonieke challenge-nummer, matcht de "Challenge N"-kop in de modal.
-      chipText: activeChallenge ? `${activeChallenge.number} / ${orderedChallenges.length}` : undefined,
-    })
-    if (blob) {
-      setOverlayBlob(blob)
-      setPhotoPreview(URL.createObjectURL(blob))
+      chipText: `${challenge.number} / ${orderedChallenges.length}`,
+    }).catch(() => null)
+
+    if ((blob ?? photo.file).size > MAX_PHOTO_MB * 1024 * 1024) {
+      updatePending(challenge.id, photos => photos.filter(p => p.id !== photo.id))
+      setSubmitError(challenge.id, `Een foto is groter dan ${MAX_PHOTO_MB}MB en is niet toegevoegd. Probeer een kleinere foto.`)
+      return
     }
+    const preview = URL.createObjectURL(blob ?? photo.file)
+    updatePending(challenge.id, photos => photos.map(p => p.id === photo.id ? { ...p, blob, preview } : p))
+  }
+
+  // Upload één foto en geef de url terug. Een eerder gelukte upload wordt hergebruikt.
+  async function uploadPending(photo: PendingPhoto, challengeId: string): Promise<string> {
+    if (photo.uploadedUrl) return photo.uploadedUrl
+    const fd = new FormData()
+    fd.append('file', photo.blob ?? photo.file, photo.blob ? 'overlay.jpg' : photo.file.name)
+    fd.append('team_id', teamId)
+    fd.append('challenge_id', challengeId)
+    const res = await fetch('/api/upload', { method: 'POST', body: fd })
+    if (!res.ok) throw new Error('upload-failed')
+    const { url } = await res.json()
+    if (!url) throw new Error('upload-failed')
+    updatePending(challengeId, photos => photos.map(p => p.id === photo.id ? { ...p, uploadedUrl: url } : p))
+    return url
   }
 
   function getElapsedSeconds(score?: Score): number {
@@ -210,54 +260,79 @@ export default function TeamPage() {
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault()
     if (!activeChallenge) return
+    const challenge = activeChallenge
+    const existing = scores[challenge.id]
+    const alreadyDone = !!existing?.photo_url
+    let extras = pending[challenge.id] || []
 
-    if (!photo && !scores[activeChallenge.id]?.photo_url) {
-      setSubmitError('📸 Helaas, zonder foto is de challenge niet compleet 😆')
+    if (!alreadyDone && !extras.length) {
+      setSubmitError(challenge.id, '📸 Helaas, zonder foto is de challenge niet compleet 😆')
       return
     }
-    setSubmitError('')
+    setSubmitError(challenge.id, '')
     setSubmitting(true)
 
     try {
-      let photoUrl = scores[activeChallenge.id]?.photo_url || null
+      // Stap 1: het station zelf. Na het afronden niet opnieuw opslaan, anders verandert de tijd.
+      // Alleen een aangepast aantal herhalingen gaat dan nog mee.
+      const repsChanged = challenge.score_type === 'reps' && (parseInt(reps) || 0) !== (existing?.reps ?? 0)
+      if (!alreadyDone || repsChanged) {
+        let photoUrl = existing?.photo_url
+        if (!photoUrl) {
+          // De eerste foto is de verplichte: die rondt het station af.
+          const [first, ...rest] = extras
+          photoUrl = await uploadPending(first, challenge.id)
+          extras = rest
+        }
 
-      if (photo) {
-        // Overlay-versie uploaden als die er is; anders het origineel.
-        const uploadFile: Blob = overlayBlob ?? photo
-        const uploadName = overlayBlob ? 'overlay.jpg' : photo.name
-        const fd = new FormData()
-        fd.append('file', uploadFile, uploadName)
-        fd.append('team_id', teamId)
-        fd.append('challenge_id', activeChallenge.id)
-        const uploadRes = await fetch('/api/upload', { method: 'POST', body: fd })
-        if (!uploadRes.ok) throw new Error('upload-failed')
-        const json = await uploadRes.json()
-        if (!json.url) throw new Error('upload-failed')
-        photoUrl = json.url
+        const payload: Record<string, unknown> = { team_id: teamId, challenge_id: challenge.id, photo_url: photoUrl }
+        if (challenge.score_type === 'reps') {
+          payload.reps = parseInt(reps) || 0
+        } else if (challenge.score_type === 'time' || existing?.started_at) {
+          const elapsed = getElapsedSeconds(existing)
+          payload.minutes = Math.floor(elapsed / 60)
+          payload.seconds = elapsed % 60
+          payload.started_at = existing?.started_at || null
+        }
+
+        const res = await fetch('/api/scores', { method: 'POST', body: JSON.stringify(payload), headers: { 'Content-Type': 'application/json' } })
+        if (!res.ok) throw new Error('save-failed')
+        const saved = await res.json()
+        setScores(prev => ({ ...prev, [challenge.id]: saved }))
+        if (!alreadyDone) removePending(challenge.id, pending[challenge.id][0])
       }
-
-      const payload: Record<string, unknown> = { team_id: teamId, challenge_id: activeChallenge.id, photo_url: photoUrl }
-
-      if (activeChallenge.score_type === 'time') {
-        const existing = scores[activeChallenge.id]
-        const elapsed = getElapsedSeconds(existing)
-        payload.minutes = Math.floor(elapsed / 60)
-        payload.seconds = elapsed % 60
-        payload.started_at = existing?.started_at || null
-      } else {
-        payload.reps = parseInt(reps) || 0
-      }
-
-      const res = await fetch('/api/scores', { method: 'POST', body: JSON.stringify(payload), headers: { 'Content-Type': 'application/json' } })
-      if (!res.ok) throw new Error('save-failed')
-      const saved = await res.json()
-      setScores(prev => ({ ...prev, [activeChallenge.id]: saved }))
-      setActiveChallenge(null)
     } catch {
-      setSubmitError('Opslaan is niet gelukt — check je internetverbinding en probeer opnieuw.')
-    } finally {
+      setSubmitError(challenge.id, 'Opslaan is niet gelukt — check je internetverbinding en probeer opnieuw.')
       setSubmitting(false)
+      return
     }
+
+    // Stap 2: extra foto's. Een mislukte foto blijft staan voor een nieuwe poging;
+    // het station blijft hoe dan ook afgerond.
+    let failed = false
+    for (const photo of extras) {
+      try {
+        const url = await uploadPending(photo, challenge.id)
+        const res = await fetch('/api/fun-photos', {
+          method: 'POST',
+          body: JSON.stringify({ id: photo.id, team_id: teamId, photo_url: url, challenge_id: challenge.id }),
+          headers: { 'Content-Type': 'application/json' },
+        })
+        if (!res.ok) throw new Error('save-failed')
+        const saved: FunPhoto = await res.json()
+        setFunPhotos(prev => [saved, ...prev])
+        removePending(challenge.id, photo)
+      } catch {
+        failed = true
+      }
+    }
+
+    if (failed) {
+      setSubmitError(challenge.id, "Niet alle foto's zijn opgeslagen. Probeer het opnieuw.")
+    } else {
+      setActiveChallenge(current => current?.id === challenge.id ? null : current)
+    }
+    setSubmitting(false)
   }
 
   // Sub-opdracht afvinken
@@ -382,6 +457,16 @@ export default function TeamPage() {
     }
   }
 
+  // Fun foto's zonder challenge horen in het teamblok, de rest bij het station.
+  const looseFunPhotos = funPhotos.filter(p => !p.challenge_id)
+  const activeScore = activeChallenge ? scores[activeChallenge.id] : undefined
+  const activeDone = !!activeScore?.photo_url
+  const submitError = activeChallenge ? submitErrors[activeChallenge.id] : ''
+  const activePending = activeChallenge ? pending[activeChallenge.id] || [] : []
+  const processingPhotos = activePending.some(p => !p.preview)
+  const savedPhotoUrls = activeChallenge && activeScore?.photo_url
+    ? [activeScore.photo_url, ...funPhotos.filter(p => p.challenge_id === activeChallenge.id).map(p => p.photo_url).reverse()]
+    : []
   const completedCount = Object.values(scores).filter(s => s.photo_url).length
   const totalSteps = steps.length
   const completedSteps = steps.filter(s => completions[s.id]?.photo_url).length
@@ -412,9 +497,9 @@ export default function TeamPage() {
           <h2 className="text-xs font-semibold uppercase tracking-wider" style={{color: 'var(--br-muted)'}}>Fun foto&apos;s 💪🏼</h2>
           <button onClick={() => { pushModalHistory(); setFunModalOpen(true) }} className="btn-secondary text-xs py-1.5 px-3">+ Toevoegen</button>
         </div>
-        {funPhotos.length > 0 && (
+        {looseFunPhotos.length > 0 && (
           <div className="grid grid-cols-3 gap-2">
-            {funPhotos.map(p => (
+            {looseFunPhotos.map(p => (
               <div key={p.id} className="rounded-lg overflow-hidden" style={{ aspectRatio: '9/16' }}>
                 <img src={p.photo_url} alt="Fun foto" className="w-full h-full object-cover" />
               </div>
@@ -452,6 +537,7 @@ export default function TeamPage() {
               <div className="flex-1 min-w-0">
                 <div className="font-semibold text-sm truncate">{ch.title}</div>
                 {done && <div className="text-xs mt-0.5" style={{color: 'var(--br-red)'}}>{formatScore(score, ch.score_type)} 📷</div>}
+                {submitErrors[ch.id] && !!pending[ch.id]?.length && <div className="text-xs mt-0.5" style={{color: 'var(--br-red)'}}>⚠️ {submitErrors[ch.id]}</div>}
                 {running && <div className="text-xs mt-0.5 font-mono" style={{color: 'var(--br-red)'}}>⏱ {formatTimer(elapsed)}</div>}
                 {!unlocked && <div className="text-xs mt-0.5" style={{color: 'var(--br-muted)'}}>Rond eerst de vorige challenge af</div>}
               </div>
@@ -477,11 +563,11 @@ export default function TeamPage() {
               <div className="text-sm mb-4 leading-relaxed" style={{ color: 'var(--br-muted)', whiteSpace: 'pre-line' }}>{activeChallenge.description}</div>
             )}
 
-            {/* Start-knop: alleen bij tijd-challenges die nog niet lopen en nog niet af zijn.
+            {/* Start-knop: alleen bij challenges met een klok (time, done) die nog niet lopen en nog niet af zijn.
                 Zo lekt er geen tijd tijdens lezen/opstellen — de klok begint als het team klaar is. */}
-            {activeChallenge.score_type === 'time' && !scores[activeChallenge.id]?.started_at && !scores[activeChallenge.id]?.photo_url && (
+            {activeChallenge.score_type !== 'reps' && !scores[activeChallenge.id]?.started_at && !scores[activeChallenge.id]?.photo_url && (
               <button type="button" onClick={startTimer} className="btn-primary w-full mb-5 text-lg py-4">
-                ▶ Start de timer
+                {activeChallenge.score_type === 'done' ? '▶ Start de opdracht' : '▶ Start de timer'}
               </button>
             )}
 
@@ -536,19 +622,37 @@ export default function TeamPage() {
               )}
 
               <div>
-                <label className="text-sm mb-2 block" style={{ color: 'var(--br-muted)' }}>Foto 📷 (verplicht)</label>
-                {photoPreview ? (
-                  <div className="relative" style={{ aspectRatio: '9/16' }}>
-                    <img src={photoPreview} alt="Preview" className="w-full h-full object-cover rounded-xl" />
-                    <button type="button" onClick={() => { setPhoto(null); setPhotoPreview(null); setOverlayBlob(null) }} className="absolute top-2 right-2 rounded-full w-7 h-7 flex items-center justify-center text-sm" style={{ background: 'rgba(0,0,0,0.6)', color: 'white' }}>×</button>
+                <label className="text-sm mb-2 block" style={{ color: 'var(--br-muted)' }}>{activeDone ? "Foto's 📷" : 'Foto 📷 (verplicht)'}</label>
+
+                {savedPhotoUrls.length + activePending.length > 0 && (
+                  <div className="grid grid-cols-3 gap-2 mb-3">
+                    {savedPhotoUrls.map(url => (
+                      <div key={url} data-testid="saved-photo" style={{ aspectRatio: '9/16' }}>
+                        <img src={url} alt="Opgeslagen foto" className="w-full h-full object-cover rounded-xl" />
+                      </div>
+                    ))}
+                    {activePending.map(p => (
+                      <div key={p.id} data-testid="pending-photo" className="relative" style={{ aspectRatio: '9/16' }}>
+                        {p.preview ? (
+                          <img src={p.preview} alt="Gekozen foto" className="w-full h-full object-cover rounded-xl" />
+                        ) : (
+                          <div className="w-full h-full rounded-xl flex items-center justify-center text-xs" style={{ background: 'rgba(0,0,0,0.06)', color: 'var(--br-muted)' }}>Laden...</div>
+                        )}
+                        {p.preview && !submitting && (
+                          <button type="button" aria-label="Foto weghalen" onClick={() => removePending(activeChallenge.id, p)} className="absolute top-1 right-1 rounded-full w-7 h-7 flex items-center justify-center text-sm" style={{ background: 'rgba(0,0,0,0.6)', color: 'white' }}>×</button>
+                        )}
+                      </div>
+                    ))}
                   </div>
-                ) : (
-                  <button type="button" onClick={() => fileRef.current?.click()} className="w-full h-32 border-2 border-dashed rounded-xl flex flex-col items-center justify-center gap-2 transition-colors" style={{ borderColor: 'rgba(0,0,0,0.15)', color: 'var(--br-muted)' }}>
-                    <span className="text-3xl">📷</span>
-                    <span className="text-sm">Foto toevoegen</span>
-                  </button>
                 )}
-                <input ref={fileRef} type="file" accept="image/*" capture="environment" onChange={handlePhotoChange} className="hidden" />
+
+                <button type="button" disabled={submitting} onClick={() => fileRef.current?.click()} className="w-full h-32 border-2 border-dashed rounded-xl flex flex-col items-center justify-center gap-2 transition-colors" style={{ borderColor: 'rgba(0,0,0,0.15)', color: 'var(--br-muted)' }}>
+                  <span className="text-3xl">📷</span>
+                  <span className="text-sm">{savedPhotoUrls.length + activePending.length > 0 ? "Meer foto's toevoegen" : "Foto's toevoegen"}</span>
+                </button>
+                {/* Bewust zonder capture: anders opent een telefoon meestal alleen de camera, voor één foto. */}
+                <input ref={fileRef} data-testid="challenge-photos" type="file" accept="image/*" multiple onChange={handlePhotoChange} className="hidden" />
+                <p className="text-xs mt-2 text-center" style={{ color: 'var(--br-muted)' }}>Eén foto is genoeg, meer mag ook 📷</p>
               </div>
 
               {submitError && (
@@ -557,8 +661,8 @@ export default function TeamPage() {
                 </div>
               )}
 
-              <button type="submit" className="btn-primary" disabled={submitting}>
-                {submitting ? 'Opslaan...' : 'Challenge afronden 💪🏼'}
+              <button type="submit" className="btn-primary" disabled={submitting || processingPhotos}>
+                {submitting ? 'Opslaan...' : processingPhotos ? "Foto's klaarmaken..." : activeDone ? 'Opslaan 💪🏼' : 'Challenge afronden 💪🏼'}
               </button>
             </form>
           </div>

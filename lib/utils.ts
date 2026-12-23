@@ -4,19 +4,23 @@ export function generateJoinCode(): string {
   return Array.from({ length: 6 }, () => chars[Math.floor(Math.random() * chars.length)]).join('')
 }
 
+// time = tijd is de score · reps = aantal invullen · done = gedaan (foto telt, tijd is informatief)
+export type ScoreType = 'time' | 'reps' | 'done'
+
 // Format score for display
-export function formatScore(score: { minutes?: number; seconds?: number; reps?: number }, scoreType: 'time' | 'reps'): string {
-  if (scoreType === 'time') {
-    const m = score.minutes ?? 0
-    const s = score.seconds ?? 0
-    return `${m}:${String(s).padStart(2, '0')}`
+export function formatScore(score: { minutes?: number | null; seconds?: number | null; reps?: number | null }, scoreType: ScoreType): string {
+  const time = `${score.minutes ?? 0}:${String(score.seconds ?? 0).padStart(2, '0')}`
+  if (scoreType === 'time') return time
+  if (scoreType === 'done') {
+    // Zonder druk op start is er geen tijd opgeslagen.
+    return score.minutes == null && score.seconds == null ? 'Gedaan' : `Gedaan · ${time}`
   }
   return `${score.reps ?? 0} reps`
 }
 
 // App URL for event QR code
 export function getEventUrl(eventCode: string): string {
-  const base = process.env.NEXT_PUBLIC_APP_URL || 'https://bodyrock-event.vercel.app'
+  const base = process.env.NEXT_PUBLIC_APP_URL || 'https://bodyrock-event-app.vercel.app'
   return `${base}/event/${eventCode}`
 }
 
@@ -34,4 +38,14 @@ export function formatTimer(totalSeconds: number): string {
   const m = Math.floor(totalSeconds / 60)
   const s = totalSeconds % 60
   return `${m}:${String(s).padStart(2, '0')}`
+}
+
+// UUID in de browser. crypto.randomUUID ontbreekt op iPhones van vóór iOS 15.4.
+export function newId(): string {
+  if (typeof crypto.randomUUID === 'function') return crypto.randomUUID()
+  const b = crypto.getRandomValues(new Uint8Array(16))
+  b[6] = (b[6] & 0x0f) | 0x40
+  b[8] = (b[8] & 0x3f) | 0x80
+  const h = Array.from(b, x => x.toString(16).padStart(2, '0')).join('')
+  return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`
 }
